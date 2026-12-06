@@ -3,30 +3,61 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Barangay;
 use App\Models\User;
 use App\Support\GeoCatalog;
 use App\Support\GeoTransformer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rules\Password;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\View\View;
 use Spatie\Permission\Models\Role;
 
 class UserController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): View
     {
         GeoCatalog::ensureSeeded();
 
-        $users = User::latest()
-            ->get()
-            ->map(fn (User $u) => GeoTransformer::toUser($u))
-            ->values()
-            ->all();
+        $search = trim((string) $request->query('search', ''));
+        $role = (string) $request->query('role', 'all');
 
-        return Inertia::render('admin/Users', [
-            'usersList' => $users,
+        $allUsers = User::latest()
+            ->get()
+            ->map(fn (User $u) => GeoTransformer::toUser($u));
+
+        $counts = [
+            'total' => $allUsers->count(),
+            'citizen' => $allUsers->where('role', 'citizen')->count(),
+            'staff' => $allUsers->where('role', 'staff')->count(),
+            'administrator' => $allUsers->where('role', 'administrator')->count(),
+        ];
+
+        $filtered = $allUsers->filter(function (array $user) use ($search, $role) {
+            if ($role !== '' && $role !== 'all' && $user['role'] !== $role) {
+                return false;
+            }
+            if ($search !== '') {
+                $needle = mb_strtolower($search);
+
+                return str_contains(mb_strtolower($user['name']), $needle)
+                    || str_contains(mb_strtolower($user['email']), $needle)
+                    || str_contains(mb_strtolower($user['barangay']), $needle);
+            }
+
+            return true;
+        })->values()->all();
+
+        $barangayOptions = Barangay::orderBy('name')->get(['name', 'district']);
+
+        return view('admin.users', [
+            'usersList' => $filtered,
+            'counts' => $counts,
+            'barangayOptions' => $barangayOptions,
+            'filters' => [
+                'search' => $search,
+                'role' => $role,
+            ],
         ]);
     }
 
@@ -56,12 +87,11 @@ class UserController extends Controller
         $this->syncSpatieRole($user, $validated['role']);
 
         $roleLabel = $this->formatRoleLabel($user->role);
-        Inertia::flash('toast', [
+
+        return back()->with('toast', [
             'type' => 'success',
             'message' => "Created {$roleLabel} account for {$user->name}.",
         ]);
-
-        return back();
     }
 
     public function updateRole(Request $request, User $user): RedirectResponse
@@ -76,21 +106,17 @@ class UserController extends Controller
 
         if ($currentUser && $currentUser->id === $user->id) {
             if ($validated['role'] !== 'administrator') {
-                Inertia::flash('toast', [
+                return back()->with('toast', [
                     'type' => 'error',
                     'message' => 'You cannot downgrade your own administrator role.',
                 ]);
-
-                return back();
             }
 
             if (($validated['status'] ?? $user->status) === 'inactive') {
-                Inertia::flash('toast', [
+                return back()->with('toast', [
                     'type' => 'error',
                     'message' => 'You cannot deactivate your own account.',
                 ]);
-
-                return back();
             }
         }
 
@@ -109,12 +135,11 @@ class UserController extends Controller
         $this->syncSpatieRole($user, $user->role);
 
         $roleLabel = $this->formatRoleLabel($user->role);
-        Inertia::flash('toast', [
+
+        return back()->with('toast', [
             'type' => 'success',
             'message' => "{$user->name} is now assigned the {$roleLabel} role.",
         ]);
-
-        return back();
     }
 
     private function syncSpatieRole(User $user, string $roleName): void

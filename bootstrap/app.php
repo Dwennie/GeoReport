@@ -2,17 +2,14 @@
 
 use App\Http\Middleware\EnsureAccountIsActive;
 use App\Http\Middleware\HandleAppearance;
-use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\TrustProxies;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
-use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Middleware\TrustProxies as FrameworkTrustProxies;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -28,8 +25,6 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->web(append: [
             HandleAppearance::class,
-            HandleInertiaRequests::class,
-            AddLinkHeadersForPreloadedAssets::class,
             EnsureAccountIsActive::class,
             'throttle:web',
         ]);
@@ -39,17 +34,17 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
 
-        // Turn rate-limit hits on form submissions into a friendly toast instead of a raw 429 page.
+        // Turn workspace rate-limit hits on form submissions into a friendly toast instead of a raw 429 page.
         $exceptions->render(function (ThrottleRequestsException $e, Request $request) {
-            if ($request->isMethodSafe() || ($request->expectsJson() && ! $request->hasHeader('X-Inertia'))) {
+            if ($request->isMethodSafe() || $request->expectsJson() || $request->routeIs('login.store')) {
                 return null;
             }
 
             $retryAfter = (int) ($e->getHeaders()['Retry-After'] ?? 60);
             $message = "Too many attempts. Please wait {$retryAfter} seconds and try again.";
 
-            Inertia::flash('toast', ['type' => 'error', 'message' => $message]);
-
-            return back()->withErrors(['throttle' => $message]);
+            return back()
+                ->with('toast', ['type' => 'error', 'message' => $message])
+                ->withErrors(['throttle' => $message]);
         });
     })->create();

@@ -3,7 +3,6 @@
 use App\Models\Category;
 use App\Models\Report;
 use App\Models\User;
-use Inertia\Testing\AssertableInertia as Assert;
 
 test('guests are redirected to login from every workspace', function (string $path) {
     $this->get($path)->assertRedirect(route('login'));
@@ -13,19 +12,17 @@ test('guests are redirected to login from every workspace', function (string $pa
     ['/admin/dashboard'],
 ]);
 
-test('citizens see citizen pages and are redirected away from staff or admin workspaces', function (string $routeName, string $component) {
+test('citizens see citizen pages and are redirected away from staff or admin workspaces', function (string $routeName, string $view) {
     $user = User::factory()->create(['role' => 'citizen']);
     $this->actingAs($user);
 
-    $this->get(route($routeName))->assertInertia(
-        fn (Assert $page) => $page->component($component),
-    );
+    $this->get(route($routeName))->assertOk()->assertViewIs($view);
 })->with([
-    ['citizen.dashboard', 'citizen/Dashboard'],
-    ['citizen.complaints.index', 'citizen/complaints/Index'],
-    ['citizen.complaints.create', 'citizen/complaints/Create'],
-    ['citizen.map', 'citizen/Map'],
-    ['citizen.notifications', 'citizen/Notifications'],
+    ['citizen.dashboard', 'citizen.dashboard'],
+    ['citizen.complaints.index', 'citizen.complaints.index'],
+    ['citizen.complaints.create', 'citizen.complaints.create'],
+    ['citizen.map', 'citizen.map'],
+    ['citizen.notifications', 'citizen.notifications'],
 ]);
 
 test('citizens cannot access admin or staff routes', function (string $path) {
@@ -38,37 +35,33 @@ test('citizens cannot access admin or staff routes', function (string $path) {
     ['/staff/dashboard'],
 ]);
 
-test('staff members see the staff pages', function (string $routeName, string $component) {
+test('staff members see the staff pages', function (string $routeName, string $view) {
     $user = User::factory()->create(['role' => 'staff']);
     $this->actingAs($user);
 
-    $this->get(route($routeName))->assertInertia(
-        fn (Assert $page) => $page->component($component),
-    );
+    $this->get(route($routeName))->assertOk()->assertViewIs($view);
 })->with([
-    ['staff.dashboard', 'staff/Dashboard'],
-    ['staff.complaints.index', 'staff/complaints/Index'],
-    ['staff.map', 'staff/Map'],
-    ['staff.history', 'staff/History'],
+    ['staff.dashboard', 'staff.dashboard'],
+    ['staff.complaints.index', 'staff.complaints.index'],
+    ['staff.map', 'staff.map'],
+    ['staff.history', 'staff.history'],
 ]);
 
-test('administrators see the administrator pages', function (string $routeName, string $component) {
+test('administrators see the administrator pages', function (string $routeName, string $view) {
     $user = User::factory()->create(['role' => 'administrator']);
     $this->actingAs($user);
 
-    $this->get(route($routeName))->assertInertia(
-        fn (Assert $page) => $page->component($component),
-    );
+    $this->get(route($routeName))->assertOk()->assertViewIs($view);
 })->with([
-    ['admin.dashboard', 'admin/Dashboard'],
-    ['admin.complaints.index', 'admin/complaints/Index'],
-    ['admin.map', 'admin/Map'],
-    ['admin.assignments', 'admin/Assignments'],
-    ['admin.categories', 'admin/Categories'],
-    ['admin.barangays', 'admin/Barangays'],
-    ['admin.users', 'admin/Users'],
-    ['admin.analytics', 'admin/Analytics'],
-    ['admin.settings', 'admin/Settings'],
+    ['admin.dashboard', 'admin.dashboard'],
+    ['admin.complaints.index', 'admin.complaints.index'],
+    ['admin.map', 'admin.map'],
+    ['admin.assignments', 'admin.assignments'],
+    ['admin.categories', 'admin.categories'],
+    ['admin.barangays', 'admin.barangays'],
+    ['admin.users', 'admin.users'],
+    ['admin.analytics', 'admin.analytics'],
+    ['admin.settings', 'admin.settings'],
 ]);
 
 test('complaint detail routes load live database records for each authorized role', function () {
@@ -101,19 +94,19 @@ test('complaint detail routes load live database records for each authorized rol
 
     $this->actingAs($citizen)
         ->get("/citizen/complaints/{$report->id}")
-        ->assertInertia(fn (Assert $page) => $page
-            ->component('citizen/complaints/Show')
-            ->where('complaintId', $report->id));
+        ->assertOk()
+        ->assertViewIs('citizen.complaints.show')
+        ->assertViewHas('complaintId', $report->id);
 
     $this->actingAs($staff)
         ->get("/staff/complaints/{$report->id}")
-        ->assertInertia(fn (Assert $page) => $page
-            ->component('staff/complaints/Show')
-            ->where('complaintId', $report->id));
+        ->assertOk()
+        ->assertViewIs('staff.complaints.show')
+        ->assertViewHas('complaintId', $report->id);
 
     $this->actingAs($admin)
         ->get("/admin/complaints/{$report->id}")
-        ->assertInertia(fn (Assert $page) => $page
-            ->component('admin/complaints/Show')
-            ->where('complaintId', $report->id));
+        ->assertOk()
+        ->assertViewIs('admin.complaints.show')
+        ->assertViewHas('complaintId', $report->id);
 });

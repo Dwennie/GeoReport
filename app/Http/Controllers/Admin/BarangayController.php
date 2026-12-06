@@ -10,14 +10,17 @@ use App\Support\GeoCatalog;
 use App\Support\GeoTransformer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\View\View;
 
 class BarangayController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): View
     {
         GeoCatalog::ensureSeeded();
+
+        $search = trim((string) $request->query('search', ''));
+        $sector = (string) $request->query('sector', 'all');
 
         $reportCounts = Report::query()
             ->selectRaw('barangay, count(*) as aggregate')
@@ -28,15 +31,56 @@ class BarangayController extends Controller
 
         $geoMeta = GeoCatalog::officialBarangaysMeta();
 
-        $barangays = Barangay::orderBy('name')
+        $allBarangays = Barangay::orderBy('name')
             ->get()
-            ->map(fn (Barangay $b) => GeoTransformer::toBarangay($b, $reportCounts, $geoMeta))
+            ->map(fn (Barangay $b) => GeoTransformer::toBarangay($b, $reportCounts, $geoMeta));
+
+        $availableSectors = collect(GeoCatalog::sectors())
+            ->merge($allBarangays->pluck('district')->filter())
+            ->unique()
             ->values()
             ->all();
 
-        return Inertia::render('admin/Barangays', [
-            'barangaysList' => $barangays,
-            'sectorsList' => GeoCatalog::sectors(),
+        $filtered = $allBarangays->filter(function (array $item) use ($search, $sector) {
+            if ($sector !== '' && $sector !== 'all' && ($item['district'] ?? '') !== $sector) {
+                return false;
+            }
+            if ($search !== '') {
+                $needle = mb_strtolower($search);
+                $haystacks = [
+                    mb_strtolower((string) ($item['name'] ?? '')),
+                    mb_strtolower((string) ($item['district'] ?? '')),
+                    mb_strtolower((string) ($item['psgcCode'] ?? '')),
+                ];
+
+                return collect($haystacks)->contains(fn ($h) => str_contains($h, $needle));
+            }
+
+            return true;
+        })->values();
+
+        $perPage = 15;
+        $currentPage = LengthAwarePaginator::resolveCurrentPage();
+        $pagedItems = $filtered->slice(($currentPage - 1) * $perPage, $perPage)->values()->all();
+        $paginator = new LengthAwarePaginator(
+            $pagedItems,
+            $filtered->count(),
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'query' => $request->query()],
+        );
+
+        return view('admin.barangays', [
+            'barangaysList' => $pagedItems,
+            'paginator' => $paginator,
+            'totalBarangays' => $allBarangays->count(),
+            'totalLandArea' => (float) $allBarangays->sum('areaSqKm'),
+            'totalReports' => (int) $allBarangays->sum('complaintCount'),
+            'sectorsList' => $availableSectors,
+            'filters' => [
+                'search' => $search,
+                'sector' => $sector,
+            ],
         ]);
     }
 
@@ -52,12 +96,10 @@ class BarangayController extends Controller
             'district' => trim($validated['district']),
         ]);
 
-        Inertia::flash('toast', [
+        return back()->with('toast', [
             'type' => 'success',
             'message' => "Barangay \"{$barangay->name}\" added to the registry.",
         ]);
-
-        return back();
     }
 
     public function update(Request $request, Barangay $barangay): RedirectResponse
@@ -80,46 +122,38 @@ class BarangayController extends Controller
             User::where('barangay', $oldName)->update(['barangay' => $newName]);
         }
 
-        Inertia::flash('toast', [
+        return back()->with('toast', [
             'type' => 'success',
             'message' => "Barangay \"{$barangay->name}\" updated.",
         ]);
-
-        return back();
     }
 
     public function destroy(Barangay $barangay): RedirectResponse
     {
         $reportCount = Report::where('barangay', $barangay->name)->count();
         if ($reportCount > 0) {
-            Inertia::flash('toast', [
+            return back()->with('toast', [
                 'type' => 'error',
                 'message' => "Cannot delete Barangay \"{$barangay->name}\" because {$reportCount} report(s) reference it.",
             ]);
-
-            return back();
         }
 
         $name = $barangay->name;
         $barangay->delete();
 
-        Inertia::flash('toast', [
+        return back()->with('toast', [
             'type' => 'success',
             'message' => "Barangay \"{$name}\" removed from the registry.",
         ]);
-
-        return back();
     }
 
     public function sync(): RedirectResponse
     {
         $count = GeoCatalog::syncOfficialBarangays(true);
 
-        Inertia::flash('toast', [
+        return back()->with('toast', [
             'type' => 'success',
             'message' => "Synced all {$count} official PSA Barangays of Loon, Bohol.",
         ]);
-
-        return back();
     }
 }

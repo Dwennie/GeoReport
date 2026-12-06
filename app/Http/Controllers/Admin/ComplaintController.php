@@ -3,21 +3,22 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Barangay;
 use App\Models\Category;
 use App\Models\Report;
 use App\Models\ReportUpdate;
 use App\Models\User;
+use App\Support\GeoCatalog;
 use App\Support\GeoTransformer;
 use App\Support\PlatformSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\View\View;
 
 class ComplaintController extends Controller
 {
-    public function dashboard(): Response
+    public function dashboard(): View
     {
         $all = Report::with(['category', 'user', 'assignedStaff'])->latest()->get();
         $pending = $all->where('status', 'pending');
@@ -54,7 +55,7 @@ class ComplaintController extends Controller
             ];
         }
 
-        return Inertia::render('admin/Dashboard', [
+        return view('admin.dashboard', [
             'allComplaintsList' => $summaries,
             'reviewQueueList' => $pendingSummaries,
             'totals' => [
@@ -71,24 +72,87 @@ class ComplaintController extends Controller
         ]);
     }
 
-    public function index(): Response
+    public function index(Request $request): View
     {
-        $reports = Report::with(['category', 'user', 'assignedStaff'])->latest()->get();
-        $summaries = $reports->map(fn (Report $r) => GeoTransformer::toSummary($r))->values()->all();
+        GeoCatalog::ensureSeeded();
 
-        return Inertia::render('admin/complaints/Index', [
-            'complaintsList' => $summaries,
+        $search = trim((string) $request->query('search', ''));
+        $status = (string) $request->query('status', 'all');
+        $category = (string) $request->query('category', 'all');
+        $barangay = (string) $request->query('barangay', 'all');
+        $priority = (string) $request->query('priority', 'all');
+
+        $allCounts = Report::query()
+            ->selectRaw('status, count(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        $totalRegistry = (int) $allCounts->sum();
+        $counts = [
+            'total' => $totalRegistry,
+            'pending' => (int) ($allCounts['pending'] ?? 0),
+            'inField' => (int) ($allCounts['assigned'] ?? 0) + (int) ($allCounts['in_progress'] ?? 0),
+            'resolved' => (int) ($allCounts['resolved'] ?? 0) + (int) ($allCounts['closed'] ?? 0),
+        ];
+
+        $query = Report::with(['category', 'user', 'assignedStaff'])->latest();
+
+        if ($status !== '' && $status !== 'all') {
+            $query->where('status', $status);
+        }
+
+        if ($category !== '' && $category !== 'all') {
+            $query->where('category_id', (int) $category);
+        }
+
+        if ($barangay !== '' && $barangay !== 'all') {
+            $query->where('barangay', $barangay);
+        }
+
+        if ($priority !== '' && $priority !== 'all') {
+            $query->where('priority', $priority);
+        }
+
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $query->where(function ($q) use ($like) {
+                $q->where('title', 'like', $like)
+                    ->orWhere('reference_number', 'like', $like)
+                    ->orWhere('barangay', 'like', $like)
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', $like));
+            });
+        }
+
+        $paginator = $query->paginate(10)->withQueryString();
+        $complaintsList = $paginator->getCollection()
+            ->map(fn (Report $r) => GeoTransformer::toSummary($r))
+            ->values()
+            ->all();
+
+        return view('admin.complaints.index', [
+            'complaintsList' => $complaintsList,
+            'paginator' => $paginator,
+            'counts' => $counts,
+            'categories' => Category::orderBy('name')->get(['id', 'name']),
+            'barangays' => Barangay::orderBy('name')->pluck('name')->all(),
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+                'category' => $category,
+                'barangay' => $barangay,
+                'priority' => $priority,
+            ],
         ]);
     }
 
-    public function show(int $id): Response
+    public function show(int $id): View
     {
         $report = Report::with(['category', 'user', 'assignedStaff', 'images', 'updates.user', 'comments.user'])
             ->findOrFail($id);
 
         $staffMembers = $this->activeStaffMembers();
 
-        return Inertia::render('admin/complaints/Show', [
+        return view('admin.complaints.show', [
             'complaintId' => $id,
             'complaintData' => GeoTransformer::toDetail($report),
             'staffOptions' => $staffMembers,
@@ -113,12 +177,9 @@ class ComplaintController extends Controller
             'remarks' => $request->input('remarks', 'Approved by Local Government Unit for action.'),
         ]);
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => "Report #{$report->reference_number} approved.",
-        ]);
-
-        return back()->with('success', "Report #{$report->reference_number} approved.");
+        return back()
+            ->with('toast', ['type' => 'success', 'message' => "Report #{$report->reference_number} approved."])
+            ->with('success', "Report #{$report->reference_number} approved.");
     }
 
     public function reject(Request $request, int $id): RedirectResponse
@@ -139,12 +200,9 @@ class ComplaintController extends Controller
             'remarks' => $request->input('remarks', 'Report rejected: Outside LGU jurisdiction or insufficient evidence.'),
         ]);
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => "Report #{$report->reference_number} rejected.",
-        ]);
-
-        return back()->with('success', "Report #{$report->reference_number} rejected.");
+        return back()
+            ->with('toast', ['type' => 'success', 'message' => "Report #{$report->reference_number} rejected."])
+            ->with('success', "Report #{$report->reference_number} rejected.");
     }
 
     public function assign(Request $request, int $id): RedirectResponse
@@ -159,12 +217,10 @@ class ComplaintController extends Controller
         $staff = User::query()->findOrFail((int) $validated['staff_id']);
 
         if (! $staff->isStaff()) {
-            Inertia::flash('toast', [
+            return back()->with('toast', [
                 'type' => 'error',
                 'message' => 'Only Field Staff accounts can be assigned to reports.',
             ]);
-
-            return back();
         }
 
         $oldStatus = $report->status;
@@ -180,12 +236,9 @@ class ComplaintController extends Controller
             'remarks' => $validated['remarks'] ?? "Assigned to {$staff->name} for ocular inspection and action.",
         ]);
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => "Report #{$report->reference_number} assigned to {$staff->name}.",
-        ]);
-
-        return back()->with('success', "Report #{$report->reference_number} assigned to {$staff->name}.");
+        return back()
+            ->with('toast', ['type' => 'success', 'message' => "Report #{$report->reference_number} assigned to {$staff->name}."])
+            ->with('success', "Report #{$report->reference_number} assigned to {$staff->name}.");
     }
 
     public function close(Request $request, int $id): RedirectResponse
@@ -206,12 +259,9 @@ class ComplaintController extends Controller
             'remarks' => $request->input('remarks', 'Resolution verified and case closed by Administrator.'),
         ]);
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => "Report #{$report->reference_number} closed.",
-        ]);
-
-        return back()->with('success', "Report #{$report->reference_number} closed.");
+        return back()
+            ->with('toast', ['type' => 'success', 'message' => "Report #{$report->reference_number} closed."])
+            ->with('success', "Report #{$report->reference_number} closed.");
     }
 
     public function bulkStatus(Request $request): RedirectResponse
@@ -249,19 +299,34 @@ class ComplaintController extends Controller
         $count = $reports->count();
         $verb = $newStatus === 'approved' ? 'approved' : 'rejected';
 
-        Inertia::flash('toast', [
+        return back()->with('toast', [
             'type' => 'success',
             'message' => "{$count} ".($count === 1 ? 'report' : 'reports')." {$verb}.",
         ]);
-
-        return back();
     }
 
-    public function map(): Response
+    public function map(Request $request): View
     {
-        $reports = Report::with('category')->latest()->get();
+        GeoCatalog::ensureSeeded();
 
-        $points = $reports->map(fn (Report $r) => [
+        $category = (string) $request->query('category', 'all');
+        $status = (string) $request->query('status', 'all');
+
+        $allReports = Report::with('category')->latest()->get();
+        $totalCount = $allReports->count();
+
+        $filtered = $allReports->filter(function (Report $r) use ($category, $status) {
+            if ($category !== '' && $category !== 'all' && (string) $r->category_id !== $category) {
+                return false;
+            }
+            if ($status !== '' && $status !== 'all' && $r->status !== $status) {
+                return false;
+            }
+
+            return true;
+        });
+
+        $points = $filtered->map(fn (Report $r) => [
             'id' => $r->id,
             'reference' => $r->reference_number,
             'title' => $r->title,
@@ -269,32 +334,38 @@ class ComplaintController extends Controller
             'latitude' => (float) $r->latitude,
             'longitude' => (float) $r->longitude,
             'status' => $r->status,
-            'color' => $r->category->color ?? '#EF4444',
+            'color' => $r->category->color ?? '#0F2D4A',
             'categoryId' => $r->category_id,
             'barangay' => $r->barangay,
             'address' => $r->address,
             'submittedAt' => $r->created_at?->toISOString() ?? now()->toISOString(),
         ])->values()->all();
 
-        return Inertia::render('admin/Map', [
+        return view('admin.map', [
             'mapPointsList' => $points,
+            'totalCount' => $totalCount,
+            'categories' => Category::orderBy('name')->get(['id', 'name']),
+            'filters' => [
+                'category' => $category,
+                'status' => $status,
+            ],
         ]);
     }
 
-    public function assignments(): Response
+    public function assignments(): View
     {
         $staffMembers = $this->activeStaffMembers();
 
         $allReports = Report::with(['category', 'assignedStaff'])->latest()->get();
         $summaries = $allReports->map(fn (Report $r) => GeoTransformer::toSummary($r))->values()->all();
 
-        return Inertia::render('admin/Assignments', [
+        return view('admin.assignments', [
             'staffList' => $staffMembers,
             'complaintsList' => $summaries,
         ]);
     }
 
-    public function analytics(): Response
+    public function analytics(): View
     {
         $all = Report::with(['category'])->latest()->get();
         $resolved = $all->whereIn('status', ['resolved', 'closed']);
@@ -343,7 +414,7 @@ class ComplaintController extends Controller
             ['label' => 'Urgent', 'value' => $all->where('priority', 'urgent')->count()],
         ];
 
-        return Inertia::render('admin/Analytics', [
+        return view('admin.analytics', [
             'totals' => [
                 'total' => $totalCount,
                 'pending' => $all->where('status', 'pending')->count(),
@@ -362,9 +433,9 @@ class ComplaintController extends Controller
         ]);
     }
 
-    public function settings(): Response
+    public function settings(): View
     {
-        return Inertia::render('admin/Settings', [
+        return view('admin.settings', [
             'settingsData' => PlatformSettings::all(),
         ]);
     }
@@ -393,12 +464,9 @@ class ComplaintController extends Controller
 
         PlatformSettings::save($payload);
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => 'Platform settings saved.',
-        ]);
-
-        return back()->with('success', 'Platform settings saved.');
+        return back()
+            ->with('toast', ['type' => 'success', 'message' => 'Platform settings saved.'])
+            ->with('success', 'Platform settings saved.');
     }
 
     /**

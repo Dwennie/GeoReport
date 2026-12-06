@@ -5,7 +5,7 @@ use App\Http\Middleware\EnsureUserRole;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::inertia('/', 'Welcome')->name('home');
+Route::view('/', 'welcome')->name('home');
 Route::get('geojson/loon-barangays', [GeoJsonController::class, 'loonBarangays'])
     ->middleware('throttle:geojson')
     ->name('geojson.loon');
@@ -17,7 +17,7 @@ Route::middleware(['auth'])->group(function () {
 });
 
 Route::middleware(['auth', EnsureUserRole::class.':administrator'])->group(function () {
-    Route::inertia('gis', 'gis/Index')->name('gis');
+    Route::view('gis', 'gis.index')->name('gis');
 });
 
 require __DIR__.'/settings.php';

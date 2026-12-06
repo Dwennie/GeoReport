@@ -2,6 +2,8 @@
 
 @import 'tw-animate-css';
 
+@source '../views/**/*.blade.php';
+@source '../../app/Support/GeoUi.php';
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
@@ -9,7 +11,11 @@
 
 @theme inline {
     --font-sans:
-        Instrument Sans, ui-sans-serif, system-ui, sans-serif,
+        'Public Sans', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+        'Noto Color Emoji';
+    --font-display:
+        'Instrument Sans', 'Public Sans', ui-sans-serif, system-ui, sans-serif,
         'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
         'Noto Color Emoji';
 
@@ -41,6 +47,9 @@
     --color-destructive: var(--destructive);
     --color-destructive-foreground: var(--destructive-foreground);
 
+    --color-civic-teal: var(--civic-teal);
+    --color-civic-gold: var(--civic-gold);
+
     --color-border: var(--border);
     --color-input: var(--input);
     --color-ring: var(--ring);
@@ -56,26 +65,18 @@
     --color-sidebar-primary: var(--sidebar-primary);
     --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
     --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --sidebar-accent-foreground: var(--sidebar-accent-foreground);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/*
-  The default border color has changed to `currentColor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
-
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
 @layer base {
     *,
     ::after,
     ::before,
     ::backdrop,
     ::file-selector-button {
-        border-color: var(--color-gray-200, currentColor);
+        border-color: var(--border, currentColor);
     }
 }
 
@@ -83,90 +84,165 @@
     body,
     html {
         --font-sans:
-            'Instrument Sans', ui-sans-serif, system-ui, sans-serif,
-            'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
-            'Noto Color Emoji';
+            'Public Sans', 'Instrument Sans', ui-sans-serif, system-ui,
+            sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+            'Segoe UI Symbol', 'Noto Color Emoji';
     }
 }
 
 :root {
-    --background: hsl(0 0% 100%);
-    --foreground: hsl(0 0% 3.9%);
-    --card: hsl(0 0% 100%);
-    --card-foreground: hsl(0 0% 3.9%);
-    --popover: hsl(0 0% 100%);
-    --popover-foreground: hsl(0 0% 3.9%);
-    --primary: hsl(0 0% 9%);
-    --primary-foreground: hsl(0 0% 98%);
-    --secondary: hsl(0 0% 92.1%);
-    --secondary-foreground: hsl(0 0% 9%);
-    --muted: hsl(0 0% 96.1%);
-    --muted-foreground: hsl(0 0% 45.1%);
-    --accent: hsl(0 0% 96.1%);
-    --accent-foreground: hsl(0 0% 9%);
-    --destructive: hsl(0 84.2% 60.2%);
-    --destructive-foreground: hsl(0 0% 98%);
-    --border: hsl(0 0% 92.8%);
-    --input: hsl(0 0% 89.8%);
-    --ring: hsl(0 0% 3.9%);
-    --chart-1: hsl(12 76% 61%);
-    --chart-2: hsl(173 58% 39%);
-    --chart-3: hsl(197 37% 24%);
-    --chart-4: hsl(43 74% 66%);
-    --chart-5: hsl(27 87% 67%);
+    --background: #f4f6f9;
+    --foreground: #102030;
+    --card: #ffffff;
+    --card-foreground: #102030;
+    --popover: #ffffff;
+    --popover-foreground: #102030;
+    --primary: #0f2d4a;
+    --primary-foreground: #ffffff;
+    --secondary: #e3ebf3;
+    --secondary-foreground: #0f2d4a;
+    --muted: #ebf0f5;
+    --muted-foreground: #4a5d70;
+    --accent: #e5edf5;
+    --accent-foreground: #0f2d4a;
+    --destructive: #b91c1c;
+    --destructive-foreground: #ffffff;
+    --civic-teal: #0f6b6b;
+    --civic-gold: #9a5b04;
+    --border: #d5dfe9;
+    --input: #b8c7d6;
+    --ring: #0f2d4a;
+    --chart-1: #0f2d4a;
+    --chart-2: #0f6b6b;
+    --chart-3: #9a5b04;
+    --chart-4: #315a80;
+    --chart-5: #557a99;
     --radius: 0.5rem;
-    --sidebar-background: hsl(0 0% 98%);
-    --sidebar-foreground: hsl(240 5.3% 26.1%);
-    --sidebar-primary: hsl(0 0% 10%);
-    --sidebar-primary-foreground: hsl(0 0% 98%);
-    --sidebar-accent: hsl(0 0% 94%);
-    --sidebar-accent-foreground: hsl(0 0% 30%);
-    --sidebar-border: hsl(0 0% 91%);
-    --sidebar-ring: hsl(217.2 91.2% 59.8%);
-    --sidebar: hsl(0 0% 98%);
+    --sidebar-background: #0f2d4a;
+    --sidebar-foreground: #dce6f0;
+    --sidebar-primary: #ffffff;
+    --sidebar-primary-foreground: #0f2d4a;
+    --sidebar-accent: #183e63;
+    --sidebar-accent-foreground: #ffffff;
+    --sidebar-border: #1c4266;
+    --sidebar-ring: #5aa3e8;
+    --sidebar: #0f2d4a;
 }
 
 .dark {
-    --background: hsl(0 0% 3.9%);
-    --foreground: hsl(0 0% 98%);
-    --card: hsl(0 0% 3.9%);
-    --card-foreground: hsl(0 0% 98%);
-    --popover: hsl(0 0% 3.9%);
-    --popover-foreground: hsl(0 0% 98%);
-    --primary: hsl(0 0% 98%);
-    --primary-foreground: hsl(0 0% 9%);
-    --secondary: hsl(0 0% 14.9%);
-    --secondary-foreground: hsl(0 0% 98%);
-    --muted: hsl(0 0% 16.08%);
-    --muted-foreground: hsl(0 0% 63.9%);
-    --accent: hsl(0 0% 14.9%);
-    --accent-foreground: hsl(0 0% 98%);
-    --destructive: hsl(0 84% 60%);
-    --destructive-foreground: hsl(0 0% 98%);
-    --border: hsl(0 0% 14.9%);
-    --input: hsl(0 0% 14.9%);
-    --ring: hsl(0 0% 83.1%);
-    --chart-1: hsl(220 70% 50%);
-    --chart-2: hsl(160 60% 45%);
-    --chart-3: hsl(30 80% 55%);
-    --chart-4: hsl(280 65% 60%);
-    --chart-5: hsl(340 75% 55%);
-    --sidebar-background: hsl(0 0% 7%);
-    --sidebar-foreground: hsl(0 0% 95.9%);
-    --sidebar-primary: hsl(360, 100%, 100%);
-    --sidebar-primary-foreground: hsl(0 0% 100%);
-    --sidebar-accent: hsl(0 0% 15.9%);
-    --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
-    --sidebar-border: hsl(0 0% 15.9%);
-    --sidebar-ring: hsl(217.2 91.2% 59.8%);
-    --sidebar: hsl(240 5.9% 10%);
+    --background: #0b131e;
+    --foreground: #ebf1f7;
+    --card: #111c2b;
+    --card-foreground: #ebf1f7;
+    --popover: #111c2b;
+    --popover-foreground: #ebf1f7;
+    --primary: #5aa3e8;
+    --primary-foreground: #08101a;
+    --secondary: #19273a;
+    --secondary-foreground: #ebf1f7;
+    --muted: #19273a;
+    --muted-foreground: #96abc0;
+    --accent: #1e2f46;
+    --accent-foreground: #ebf1f7;
+    --destructive: #ef4444;
+    --destructive-foreground: #ffffff;
+    --civic-teal: #2dd4bf;
+    --civic-gold: #f59e0b;
+    --border: #24364d;
+    --input: #2c415c;
+    --ring: #5aa3e8;
+    --chart-1: #5aa3e8;
+    --chart-2: #2dd4bf;
+    --chart-3: #f59e0b;
+    --chart-4: #8abdf0;
+    --chart-5: #64748b;
+    --sidebar-background: #08101a;
+    --sidebar-foreground: #dce6f0;
+    --sidebar-primary: #5aa3e8;
+    --sidebar-primary-foreground: #08101a;
+    --sidebar-accent: #132236;
+    --sidebar-accent-foreground: #ffffff;
+    --sidebar-border: #1b2c42;
+    --sidebar-ring: #5aa3e8;
+    --sidebar: #08101a;
 }
 
 @layer base {
     * {
         @apply border-border outline-ring/50;
     }
+
     body {
-        @apply bg-background text-foreground;
+        @apply bg-background font-sans text-foreground antialiased;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4 {
+        font-family: var(--font-display);
+    }
+
+    select.civic-select {
+        -webkit-appearance: none;
+        -moz-appearance: none;
+        appearance: none;
+        background-image: none;
+    }
+}
+
+/* Civic grid subtle background utility for public header canvas */
+.civic-grid-surface {
+    background-image:
+        linear-gradient(to right, rgba(15, 45, 74, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 45, 74, 0.045) 1px, transparent 1px);
+    background-size: 32px 32px;
+}
+
+.dark .civic-grid-surface {
+    background-image:
+        linear-gradient(to right, rgba(90, 163, 232, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(90, 163, 232, 0.06) 1px, transparent 1px);
+    background-size: 32px 32px;
+}
+
+/* Leaflet map integration with Civic design tokens */
+.leaflet-container {
+    font-family: var(--font-sans);
+    background: var(--muted);
+}
+
+.leaflet-popup-content-wrapper {
+    border-radius: 0.5rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    box-shadow: 0 4px 12px rgba(15, 45, 74, 0.12);
+}
+
+.leaflet-popup-tip {
+    background: var(--card);
+}
+
+.barangay-map-tooltip {
+    border-radius: 0.375rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 8px;
+    box-shadow: 0 2px 6px rgba(15, 45, 74, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }

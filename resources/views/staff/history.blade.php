@@ -1,0 +1,72 @@
+@php
+    $breadcrumbs = [
+        ['title' => 'Dashboard', 'href' => route('staff.dashboard')],
+        ['title' => 'Completed history', 'href' => route('staff.history')],
+    ];
+@endphp
+
+<x-layouts.app title="Completed history" :breadcrumbs="$breadcrumbs">
+    <div class="space-y-6">
+        <x-geo.page-header
+            title="Completed work log"
+            description="Archive of resolved and closed citizen reports handled by your field unit."
+        />
+
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <x-geo.stat-card
+                label="Total completed"
+                :value="number_format($totalCompleted ?? 0)"
+                hint="Resolved and closed assignments"
+                icon="shield-check"
+                accent="text-emerald-700 dark:text-emerald-300"
+            />
+        </div>
+
+        <section class="rounded-lg border border-border bg-card text-card-foreground shadow-[0_1px_2px_rgba(15,45,74,0.04)]">
+            <div class="px-5 py-4">
+                <h2 class="font-display text-base font-semibold tracking-[-0.015em] text-foreground">Resolved cases archive</h2>
+                <p class="mt-1 text-[13px] text-muted-foreground">Search past resolutions by reference number, title, or barangay.</p>
+            </div>
+
+            <div class="space-y-4 px-5 pb-5">
+                <form method="GET" action="{{ route('staff.history') }}" class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                    <div class="relative flex-1 sm:max-w-xs">
+                        <x-geo.icon name="search" class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                            type="search"
+                            name="search"
+                            value="{{ $search ?? '' }}"
+                            placeholder="Search completed cases"
+                            class="flex h-9 w-full rounded-md border border-input bg-card py-1.5 pr-3 pl-9 text-sm text-foreground shadow-xs placeholder:text-muted-foreground/80 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/25 focus-visible:outline-none"
+                        />
+                    </div>
+                    <button
+                        type="submit"
+                        class="inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-input bg-card px-3.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted"
+                    >
+                        Search
+                    </button>
+                    @if (($search ?? '') !== '')
+                        <a
+                            href="{{ route('staff.history') }}"
+                            class="inline-flex h-9 items-center justify-center rounded-md px-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                            Reset
+                        </a>
+                    @endif
+                </form>
+
+                <x-geo.complaint-table
+                    :complaints="$resolvedComplaintsList ?? []"
+                    linkPrefix="/staff/complaints"
+                    emptyTitle="No completed cases found"
+                    emptyDescription="Resolved and closed assignments will be archived here once marked completed."
+                />
+
+                @isset($paginator)
+                    <x-geo.pagination :paginator="$paginator" />
+                @endisset
+            </div>
+        </section>
+    </div>
+</x-layouts.app>

@@ -4,7 +4,6 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
 class EnsureUserRole
@@ -34,11 +33,11 @@ class EnsureUserRole
             }
         }
 
-        Inertia::flash('toast', [
-            'type' => 'error',
-            'message' => 'Access denied for your current account role.',
-        ]);
-
-        return redirect()->to($user->homeRoute());
+        return redirect()
+            ->to($user->homeRoute())
+            ->with('toast', [
+                'type' => 'error',
+                'message' => 'Access denied for your current account role.',
+            ]);
     }
 }

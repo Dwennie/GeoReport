@@ -10,12 +10,11 @@ use App\Models\ReportUpdate;
 use App\Support\GeoTransformer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\View\View;
 
 class ComplaintController extends Controller
 {
-    public function dashboard(Request $request): Response
+    public function dashboard(Request $request): View
     {
         $user = $request->user();
 
@@ -26,7 +25,7 @@ class ComplaintController extends Controller
 
         $summaries = $assigned->map(fn (Report $r) => GeoTransformer::toSummary($r))->values()->all();
 
-        return Inertia::render('staff/Dashboard', [
+        return view('staff.dashboard', [
             'assignedComplaintsList' => $summaries,
             'staffStats' => [
                 'total' => $assigned->count(),
@@ -38,28 +37,65 @@ class ComplaintController extends Controller
         ]);
     }
 
-    public function index(Request $request): Response
+    public function index(Request $request): View
     {
         $user = $request->user();
-        $assigned = Report::where('assigned_to', $user->id)
+        $search = trim((string) $request->query('search', ''));
+        $status = (string) $request->query('status', 'all');
+
+        $allCounts = Report::where('assigned_to', $user->id)
+            ->selectRaw('status, count(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        $counts = [
+            'total' => (int) $allCounts->sum(),
+            'assigned' => (int) ($allCounts['assigned'] ?? 0),
+            'inProgress' => (int) ($allCounts['in_progress'] ?? 0),
+            'resolved' => (int) ($allCounts['resolved'] ?? 0) + (int) ($allCounts['closed'] ?? 0),
+        ];
+
+        $query = Report::where('assigned_to', $user->id)
             ->with(['category', 'user'])
-            ->latest()
-            ->get();
+            ->latest();
 
-        $summaries = $assigned->map(fn (Report $r) => GeoTransformer::toSummary($r))->values()->all();
+        if ($status !== '' && $status !== 'all') {
+            $query->where('status', $status);
+        }
 
-        return Inertia::render('staff/complaints/Index', [
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $query->where(function ($q) use ($like) {
+                $q->where('title', 'like', $like)
+                    ->orWhere('reference_number', 'like', $like)
+                    ->orWhere('barangay', 'like', $like);
+            });
+        }
+
+        $paginator = $query->paginate(8)->withQueryString();
+        $summaries = $paginator->getCollection()
+            ->map(fn (Report $r) => GeoTransformer::toSummary($r))
+            ->values()
+            ->all();
+
+        return view('staff.complaints.index', [
             'assignedComplaintsList' => $summaries,
+            'paginator' => $paginator,
+            'counts' => $counts,
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+            ],
         ]);
     }
 
-    public function show(Request $request, int $id): Response
+    public function show(Request $request, int $id): View
     {
         $report = Report::where('assigned_to', $request->user()->id)
             ->with(['category', 'user', 'assignedStaff', 'images', 'updates.user', 'comments.user'])
             ->findOrFail($id);
 
-        return Inertia::render('staff/complaints/Show', [
+        return view('staff.complaints.show', [
             'complaintId' => $id,
             'complaintData' => GeoTransformer::toDetail($report),
         ]);
@@ -108,12 +144,12 @@ class ComplaintController extends Controller
             }
         }
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => "Report #{$report->reference_number} marked as {$statusLabel}.",
-        ]);
-
-        return back()->with('success', "Complaint status updated to {$statusLabel}.");
+        return back()
+            ->with('toast', [
+                'type' => 'success',
+                'message' => "Report #{$report->reference_number} marked as {$statusLabel}.",
+            ])
+            ->with('success', "Complaint status updated to {$statusLabel}.");
     }
 
     public function addNote(Request $request, int $id): RedirectResponse
@@ -130,26 +166,35 @@ class ComplaintController extends Controller
             'report_id' => $report->id,
             'user_id' => $user->id,
             'comment' => trim($validated['comment']),
-            'is_internal' => $validated['is_internal'] ?? true,
+            'is_internal' => $request->boolean('is_internal'),
         ]);
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => 'Case note saved.',
-        ]);
-
-        return back()->with('success', 'Case note recorded.');
+        return back()
+            ->with('toast', ['type' => 'success', 'message' => 'Case note saved.'])
+            ->with('success', 'Case note recorded.');
     }
 
-    public function map(Request $request): Response
+    public function map(Request $request): View
     {
         $user = $request->user();
+        $status = (string) $request->query('status', 'all');
+
         $assigned = Report::where('assigned_to', $user->id)
             ->with('category')
             ->latest()
             ->get();
 
-        $points = $assigned->map(fn (Report $r) => [
+        $totalCount = $assigned->count();
+
+        $filtered = $assigned->filter(function (Report $r) use ($status) {
+            if ($status !== '' && $status !== 'all' && $r->status !== $status) {
+                return false;
+            }
+
+            return true;
+        });
+
+        $points = $filtered->map(fn (Report $r) => [
             'id' => $r->id,
             'reference' => $r->reference_number,
             'title' => $r->title,
@@ -157,29 +202,54 @@ class ComplaintController extends Controller
             'latitude' => (float) $r->latitude,
             'longitude' => (float) $r->longitude,
             'status' => $r->status,
-            'color' => $r->category->color ?? '#3B82F6',
+            'color' => $r->category->color ?? '#0F2D4A',
             'barangay' => $r->barangay,
             'address' => $r->address,
         ])->values()->all();
 
-        return Inertia::render('staff/Map', [
+        return view('staff.map', [
             'mapPointsList' => $points,
+            'totalCount' => $totalCount,
+            'filters' => [
+                'status' => $status,
+            ],
         ]);
     }
 
-    public function history(Request $request): Response
+    public function history(Request $request): View
     {
         $user = $request->user();
-        $resolved = Report::where('assigned_to', $user->id)
-            ->whereIn('status', ['resolved', 'closed'])
+        $search = trim((string) $request->query('search', ''));
+
+        $baseQuery = Report::where('assigned_to', $user->id)
+            ->whereIn('status', ['resolved', 'closed']);
+
+        $totalCompleted = (clone $baseQuery)->count();
+
+        $query = (clone $baseQuery)
             ->with(['category', 'user'])
-            ->latest('resolved_at')
-            ->get();
+            ->latest('resolved_at');
 
-        $summaries = $resolved->map(fn (Report $r) => GeoTransformer::toSummary($r))->values()->all();
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $query->where(function ($q) use ($like) {
+                $q->where('title', 'like', $like)
+                    ->orWhere('reference_number', 'like', $like)
+                    ->orWhere('barangay', 'like', $like);
+            });
+        }
 
-        return Inertia::render('staff/History', [
+        $paginator = $query->paginate(8)->withQueryString();
+        $summaries = $paginator->getCollection()
+            ->map(fn (Report $r) => GeoTransformer::toSummary($r))
+            ->values()
+            ->all();
+
+        return view('staff.history', [
             'resolvedComplaintsList' => $summaries,
+            'paginator' => $paginator,
+            'totalCompleted' => $totalCompleted,
+            'search' => $search,
         ]);
     }
 }

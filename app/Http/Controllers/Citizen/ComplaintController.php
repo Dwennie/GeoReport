@@ -15,12 +15,11 @@ use App\Support\JsonFileStore;
 use App\Support\PlatformSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\View\View;
 
 class ComplaintController extends Controller
 {
-    public function dashboard(Request $request): Response
+    public function dashboard(Request $request): View
     {
         $user = $request->user();
         $reports = Report::where('user_id', $user->id)
@@ -40,13 +39,13 @@ class ComplaintController extends Controller
                 'latitude' => (float) $r->latitude,
                 'longitude' => (float) $r->longitude,
                 'status' => $r->status,
-                'color' => $r->category->color ?? '#10B981',
+                'color' => $r->category->color ?? '#0F6B6B',
                 'barangay' => $r->barangay,
             ])
             ->values()
             ->all();
 
-        return Inertia::render('citizen/Dashboard', [
+        return view('citizen.dashboard', [
             'initialComplaints' => $summaries,
             'communityMapPoints' => $communityPoints,
             'userStats' => [
@@ -58,22 +57,68 @@ class ComplaintController extends Controller
         ]);
     }
 
-    public function index(Request $request): Response
+    public function index(Request $request): View
     {
+        GeoCatalog::ensureSeeded();
+
         $user = $request->user();
-        $reports = Report::where('user_id', $user->id)
+        $search = trim((string) $request->query('search', ''));
+        $status = (string) $request->query('status', 'all');
+        $category = (string) $request->query('category', 'all');
+
+        $allCounts = Report::where('user_id', $user->id)
+            ->selectRaw('status, count(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        $counts = [
+            'total' => (int) $allCounts->sum(),
+            'pending' => (int) ($allCounts['pending'] ?? 0),
+            'inProgress' => (int) ($allCounts['assigned'] ?? 0) + (int) ($allCounts['in_progress'] ?? 0),
+            'resolved' => (int) ($allCounts['resolved'] ?? 0) + (int) ($allCounts['closed'] ?? 0),
+        ];
+
+        $query = Report::where('user_id', $user->id)
             ->with(['category', 'assignedStaff'])
-            ->latest()
-            ->get();
+            ->latest();
 
-        $summaries = $reports->map(fn (Report $r) => GeoTransformer::toSummary($r))->values()->all();
+        if ($status !== '' && $status !== 'all') {
+            $query->where('status', $status);
+        }
 
-        return Inertia::render('citizen/complaints/Index', [
-            'complaintsList' => $summaries,
+        if ($category !== '' && $category !== 'all') {
+            $query->where('category_id', (int) $category);
+        }
+
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $query->where(function ($q) use ($like) {
+                $q->where('title', 'like', $like)
+                    ->orWhere('reference_number', 'like', $like)
+                    ->orWhere('barangay', 'like', $like);
+            });
+        }
+
+        $paginator = $query->paginate(8)->withQueryString();
+        $complaintsList = $paginator->getCollection()
+            ->map(fn (Report $r) => GeoTransformer::toSummary($r))
+            ->values()
+            ->all();
+
+        return view('citizen.complaints.index', [
+            'complaintsList' => $complaintsList,
+            'paginator' => $paginator,
+            'counts' => $counts,
+            'categories' => Category::orderBy('name')->get(['id', 'name']),
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+                'category' => $category,
+            ],
         ]);
     }
 
-    public function create(): Response
+    public function create(): View
     {
         GeoCatalog::ensureSeeded();
 
@@ -92,10 +137,9 @@ class ComplaintController extends Controller
             ->values()
             ->all();
 
-        return Inertia::render('citizen/complaints/Create', [
+        return view('citizen.complaints.create', [
             'categoriesList' => $categories,
             'barangaysList' => $barangaysList,
-            'barangayOptions' => $barangayRecords->pluck('name')->values()->all(),
             'maxPhotos' => PlatformSettings::maxPhotos(),
         ]);
     }
@@ -109,7 +153,7 @@ class ComplaintController extends Controller
             'category_id' => 'required|exists:categories,id',
             'barangay' => 'required|string|max:100|exists:barangays,name',
             'address' => 'nullable|string|max:255',
-            'description' => 'required|string|min:15|max:5000',
+            'description' => 'required|string|min:20|max:5000',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'photos' => 'nullable|array|max:'.PlatformSettings::maxPhotos(),
@@ -161,20 +205,18 @@ class ComplaintController extends Controller
             }
         }
 
-        Inertia::flash('toast', [
-            'type' => 'success',
-            'message' => "Complaint submitted! Reference: #{$report->reference_number}",
-        ]);
-
         return redirect()->route('citizen.complaints.show', $report->id)
+            ->with('toast', [
+                'type' => 'success',
+                'message' => "Complaint submitted! Reference: #{$report->reference_number}",
+            ])
             ->with('success', "Complaint submitted successfully! Reference: #{$report->reference_number}");
     }
 
-    public function show(Request $request, int $id): Response
+    public function show(Request $request, int $id): View
     {
         $user = $request->user();
 
-        // Citizens may open their own reports, or community reports that are publicly listed.
         $report = Report::where(function ($query) use ($user) {
             $query->where('user_id', $user->id)
                 ->orWhere(fn ($public) => $public->publicView());
@@ -182,21 +224,34 @@ class ComplaintController extends Controller
             ->with(['category', 'user', 'assignedStaff', 'images', 'updates.user', 'comments.user'])
             ->findOrFail($id);
 
-        return Inertia::render('citizen/complaints/Show', [
+        return view('citizen.complaints.show', [
             'complaintId' => $id,
-            // Internal staff notes never leave the server for citizen viewers.
             'complaintData' => GeoTransformer::toDetail($report, includeInternalNotes: false),
         ]);
     }
 
-    public function map(): Response
+    public function map(Request $request): View
     {
-        $reports = Report::publicView()
+        GeoCatalog::ensureSeeded();
+
+        $category = (string) $request->query('category', 'all');
+
+        $allReports = Report::publicView()
             ->with('category')
             ->latest()
             ->get();
 
-        $points = $reports->map(fn (Report $r) => [
+        $totalCount = $allReports->count();
+
+        $filtered = $allReports->filter(function (Report $r) use ($category) {
+            if ($category !== '' && $category !== 'all' && (string) $r->category_id !== $category) {
+                return false;
+            }
+
+            return true;
+        });
+
+        $points = $filtered->map(fn (Report $r) => [
             'id' => $r->id,
             'reference' => $r->reference_number,
             'title' => $r->title,
@@ -204,18 +259,23 @@ class ComplaintController extends Controller
             'latitude' => (float) $r->latitude,
             'longitude' => (float) $r->longitude,
             'status' => $r->status,
-            'color' => $r->category->color ?? '#EF4444',
+            'color' => $r->category->color ?? '#0F6B6B',
             'categoryId' => $r->category_id,
             'barangay' => $r->barangay,
             'address' => $r->address,
         ])->values()->all();
 
-        return Inertia::render('citizen/Map', [
+        return view('citizen.map', [
             'mapPointsList' => $points,
+            'totalCount' => $totalCount,
+            'categories' => Category::orderBy('name')->get(['id', 'name']),
+            'filters' => [
+                'category' => $category,
+            ],
         ]);
     }
 
-    public function notifications(Request $request): Response
+    public function notifications(Request $request): View
     {
         $user = $request->user();
         $readIds = $this->readNotificationIds((int) $user->id);
@@ -281,7 +341,7 @@ class ComplaintController extends Controller
             ->take(40)
             ->all();
 
-        return Inertia::render('citizen/Notifications', [
+        return view('citizen.notifications', [
             'notificationsList' => $items,
         ]);
     }
@@ -297,7 +357,6 @@ class ComplaintController extends Controller
         $store = $this->loadNotificationReadStore();
         $existing = array_key_exists($userKey, $store) ? $store[$userKey] : [];
         $merged = array_values(array_unique(array_merge($existing, $validated['ids'])));
-        // Keep only the most recent read markers so the store cannot grow without bound.
         $store[$userKey] = array_slice($merged, -500);
 
         JsonFileStore::write('notifications_read.json', $store);
