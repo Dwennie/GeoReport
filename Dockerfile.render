@@ -1,0 +1,123 @@
+# ==========================================
+# Production Dockerfile for Render (Single Web Service)
+# Serves Laravel + Vite assets via Apache + PHP 8.4 on $PORT
+# Supports PostgreSQL (Neon / Supabase) and MySQL
+# ==========================================
+
+# ------------------------------------------
+# Stage 1: Build Frontend Assets (Vite)
+# ------------------------------------------
+FROM node:22-alpine AS frontend-builder
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+RUN rm -f public/hot && npm run build
+
+# ------------------------------------------
+# Stage 2: Install Composer Production Dependencies
+# ------------------------------------------
+FROM composer:2 AS composer-builder
+WORKDIR /app
+
+COPY composer.json composer.lock ./
+RUN composer install \
+    --no-dev \
+    --no-interaction \
+    --no-scripts \
+    --prefer-dist \
+    --optimize-autoloader
+
+# ------------------------------------------
+# Stage 3: Final Production Apache + PHP Image
+# ------------------------------------------
+FROM php:8.4-apache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    unzip \
+    zip \
+    libpq-dev \
+    libpng-dev \
+    libjpeg62-turbo-dev \
+    libfreetype6-dev \
+    libzip-dev \
+    libicu-dev \
+    libonig-dev \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg \
+    && docker-php-ext-install -j"$(nproc)" \
+        pdo_pgsql \
+        pgsql \
+        pdo_mysql \
+        mbstring \
+        exif \
+        pcntl \
+        bcmath \
+        gd \
+        zip \
+        intl \
+        opcache \
+    && a2enmod rewrite headers \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /var/www/html
+
+# Use official production php.ini template
+RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+
+# Production PHP + OPcache settings
+RUN printf "memory_limit = 512M\n\
+max_execution_time = 120\n\
+upload_max_filesize = 25M\n\
+post_max_size = 30M\n\
+max_input_time = 120\n\
+expose_php = Off\n\
+\n\
+[opcache]\n\
+opcache.enable = 1\n\
+opcache.memory_consumption = 128\n\
+opcache.interned_strings_buffer = 16\n\
+opcache.max_accelerated_files = 20000\n\
+opcache.validate_timestamps = 0\n\
+opcache.save_comments = 1\n" > "$PHP_INI_DIR/conf.d/georeport-prod.ini"
+
+# Point Apache DocumentRoot to Laravel's public/ directory and enable .htaccess rewrites
+ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
+RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf \
+    && sed -ri -e 's!/var/www/!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf \
+    && printf "<Directory /var/www/html/public>\n\
+    Options -Indexes +FollowSymLinks\n\
+    AllowOverride All\n\
+    Require all granted\n\
+</Directory>\n" > /etc/apache2/conf-available/georeport.conf \
+    && a2enconf georeport
+
+# Copy application source, vendor, and built Vite assets
+COPY . /var/www/html
+COPY --from=composer-builder /app/vendor /var/www/html/vendor
+COPY --from=frontend-builder /app/public/build /var/www/html/public/build
+
+# Ensure no dev Vite hot file leaks into production
+RUN rm -f /var/www/html/public/hot
+
+# Copy Render entrypoint script
+COPY docker/entrypoint.render.sh /usr/local/bin/entrypoint.render.sh
+RUN chmod +x /usr/local/bin/entrypoint.render.sh
+
+# Ensure storage and bootstrap directories exist with proper permissions
+RUN mkdir -p /var/www/html/storage/framework/cache/data \
+    /var/www/html/storage/framework/sessions \
+    /var/www/html/storage/framework/views \
+    /var/www/html/storage/app/public \
+    /var/www/html/storage/app/private \
+    /var/www/html/storage/logs \
+    /var/www/html/bootstrap/cache \
+    && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache \
+    && chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache
+
+EXPOSE 10000
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.render.sh"]
+CMD ["apache2-foreground"]
